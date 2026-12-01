@@ -513,6 +513,25 @@ $$
         assert(std::abs(soft_break - height("First line  \nSecond line")) < 0.01f);
         assert(soft_break < height("First line\n\nSecond line"));
 
+        auto table_doc = ParseMarkdownDocument(
+            "| A | B |\n| --- | --- |\n| first | a long line with $a+b+c+d+e+f+g+h+i=j$ |\n");
+        DocumentLayout resized;
+        resized.Build(table_doc, 960, 100, true, theme, images);
+        auto check_resize = [&](int zoom) {
+            resized.Build(table_doc, 360, zoom, true, theme, images, LayoutChange::ViewportOnly);
+            DocumentLayout fresh;
+            fresh.Build(table_doc, 360, zoom, true, theme, images);
+            assert(resized.Tables().size() == 1 && fresh.Tables().size() == 1);
+            assert(resized.Tables()[0].col_widths == fresh.Tables()[0].col_widths);
+            assert(eq_rect(resized.Tables()[0].rows.back().rect, fresh.Tables()[0].rows.back().rect));
+            assert(resized.ExtractAllText() == fresh.ExtractAllText());
+        };
+        check_resize(100);
+        check_resize(150);
+        table_doc = ParseMarkdownDocument("| New | B | C |\n| --- | --- | --- |\n| x | y | z |");
+        resized.Build(table_doc, 960, 150, true, theme, images);
+        check_resize(150);
+
         MathEngine::Instance().Shutdown();
     }
     DestroyWindow(hwnd);

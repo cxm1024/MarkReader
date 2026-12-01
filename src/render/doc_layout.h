@@ -187,6 +187,9 @@ struct HorizontalLayoutMetrics {
     float content_left = 0.0f;
 };
 
+// ViewportOnly reuses intrinsic measurements for the same document, styles and image state.
+enum class LayoutChange { DocumentOrStyle, ViewportOnly };
+
 // Lays out an entire MarkdownDocument into GPU-ready DirectWrite / Direct2D primitives.
 class DocumentLayout {
 public:
@@ -199,7 +202,8 @@ public:
         int zoom_percent,
         bool sidebar_visible,
         const ThemePalette& theme,
-        ImageCache& images);
+        ImageCache& images,
+        LayoutChange change = LayoutChange::DocumentOrStyle);
 
     bool TryShiftViewport(float viewport_width, int zoom_percent, bool sidebar_visible);
     void ShiftHorizontal(float dx);
@@ -264,10 +268,16 @@ private:
     float LayoutBlockList(const std::vector<Block>& blocks, float x, float y, float width, const LayoutContext& ctx, int list_depth, bool compact);
     float LayoutBlock(const Block& b, float x, float y, float width, const LayoutContext& ctx, int list_depth, bool in_quote);
     float LayoutParagraphItem(const ParagraphData& p, float x, float y, float width, float font_size, bool is_heading, int heading_level, D2D1_COLOR_F base_color, const LayoutContext& ctx, TextAlign align = TextAlign::Default);
-    bool BuildParagraphItem(const ParagraphData& p, float width, float font_size, bool is_heading, int heading_level, D2D1_COLOR_F base_color, const LayoutContext& ctx, TextAlign align, RichTextItem& out_item, float& out_height);
+    bool BuildParagraphItem(const ParagraphData& p, float width, float font_size, bool is_heading, int heading_level, D2D1_COLOR_F base_color, const LayoutContext& ctx, TextAlign align, RichTextItem& out_item, float& out_height, bool bold_runs = false);
     float LayoutCodeBlock(const Block& b, float x, float y, float width, const LayoutContext& ctx);
     float LayoutDisplayMath(const Block& b, float x, float y, float width, const LayoutContext& ctx);
     float LayoutImageBlock(const Block& b, float x, float y, float width, const LayoutContext& ctx);
+    struct TableColumnMetrics {
+        std::vector<float> minimum;
+        std::vector<float> natural;
+        bool complete = false;
+    };
+    TableColumnMetrics MeasureTableColumns(const Block& b, float pad_x, float cell_size, const LayoutContext& ctx);
     float LayoutTable(const Block& b, float x, float y, float width, const LayoutContext& ctx);
 
     std::vector<DecorBox> decor_behind_;
@@ -277,6 +287,7 @@ private:
     std::vector<DisplayMathItem> math_blocks_;
     std::vector<ImageItem> image_items_;
     std::vector<TableItem> table_items_;
+    std::vector<TableColumnMetrics> table_column_metrics_;  // Same document order as table_items_.
     std::vector<SelectableSlot> selectables_;
     std::vector<HeadingPosition> headings_;
     std::unordered_map<std::string, float> anchor_map_;
