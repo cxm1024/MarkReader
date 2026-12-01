@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string_view>
+#include <utility>
 
 extern "C" {
 #include "entity.h"
@@ -208,6 +210,73 @@ std::wstring GetExecutableDir() {
     return (pos == std::wstring::npos) ? L"." : full.substr(0, pos);
 }
 
+namespace {
+
+std::wstring DecodeCodePage(UINT code_page, DWORD flags, std::string_view bytes) {
+    const int size = static_cast<int>(bytes.size());
+    const int length = MultiByteToWideChar(code_page, flags, bytes.data(), size, nullptr, 0);
+    if (length <= 0) return {};
+    std::wstring text(length, L'\0');
+    if (!MultiByteToWideChar(code_page, flags, bytes.data(), size, text.data(), length)) return {};
+    return text;
+}
+
+// Load the Windows ICU detector when available (Windows 10 1903 and later).
+struct IcuCharsetDetector {
+    struct Detector;
+    struct Match;
+
+    HMODULE module = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    Detector* (*open)(int32_t*) = Load<decltype(open)>("ucsdet_open");
+    void (*close)(Detector*) = Load<decltype(close)>("ucsdet_close");
+    void (*set_text)(Detector*, const char*, int32_t, int32_t*) = Load<decltype(set_text)>("ucsdet_setText");
+    const Match* (*detect)(Detector*, int32_t*) = Load<decltype(detect)>("ucsdet_detect");
+    const char* (*name)(const Match*, int32_t*) = Load<decltype(name)>("ucsdet_getName");
+    int32_t (*confidence)(const Match*, int32_t*) = Load<decltype(confidence)>("ucsdet_getConfidence");
+
+    ~IcuCharsetDetector() { if (module) FreeLibrary(module); }
+
+private:
+    template <typename Function>
+    Function Load(const char* symbol) const {
+        return module ? reinterpret_cast<Function>(GetProcAddress(module, symbol)) : nullptr;
+    }
+};
+
+UINT DetectLegacyCodePage(const std::string& bytes) {
+    static const IcuCharsetDetector icu;
+    if (!icu.open || !icu.close || !icu.set_text || !icu.detect || !icu.name || !icu.confidence) return 0;
+
+    int32_t status = 0;
+    auto* detector = icu.open(&status);
+    if (!detector) return 0;
+    icu.set_text(detector, bytes.data(), static_cast<int32_t>(std::min<size_t>(bytes.size(), 65536)), &status);
+    const auto* match = icu.detect(detector, &status);
+    const char* name = match && status <= 0 && icu.confidence(match, &status) >= 20
+        ? icu.name(match, &status) : nullptr;
+    const std::string_view encoding = name && status <= 0 ? name : "";
+    static constexpr std::pair<std::string_view, UINT> code_pages[] = {
+        {"GB18030", 54936}, {"Big5", 950}, {"Shift_JIS", 932}, {"EUC-JP", 51932},
+        {"EUC-KR", 949}, {"KOI8-R", 20866}, {"windows-1251", 1251},
+        {"windows-1252", 1252}, {"windows-1250", 1250}, {"windows-1253", 1253},
+        {"windows-1254", 1254}, {"windows-1255", 1255}, {"windows-1256", 1256},
+        {"ISO-8859-1", 28591}, {"ISO-8859-2", 28592}, {"ISO-8859-5", 28595},
+        {"ISO-8859-6", 28596}, {"ISO-8859-7", 28597}, {"ISO-8859-8", 28598},
+        {"ISO-8859-8-I", 28598}, {"ISO-8859-9", 28599},
+    };
+    UINT code_page = 0;
+    for (const auto& [label, page] : code_pages) {
+        if (encoding == label) {
+            code_page = page;
+            break;
+        }
+    }
+    icu.close(detector);
+    return code_page;
+}
+
+}  // namespace
+
 bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstring& out_error) {
     HANDLE hFile = CreateFileW(
         path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -240,7 +309,7 @@ bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstr
     raw.resize(total_read);
     CloseHandle(hFile);
 
-    // Handle UTF-8 BOM, UTF-16 LE BOM, UTF-16 BE BOM, or fallback ANSI/GBK -> UTF-8.
+    // Honor an explicit UTF-8 or UTF-16 BOM before trying legacy code pages.
     if (raw.size() >= 3 &&
         static_cast<unsigned char>(raw[0]) == 0xEF &&
         static_cast<unsigned char>(raw[1]) == 0xBB &&
@@ -277,14 +346,29 @@ bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstr
         return true;
     }
 
-    // Validate UTF-8 strictly; if invalid, convert from system ACP (e.g. GBK/CP936).
+    // UTF-8 is the default. Only consult the detector when strict validation fails.
     if (!raw.empty()) {
         int valid = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
         if (valid == 0 && GetLastError() == ERROR_NO_UNICODE_TRANSLATION) {
-            int acp_len = MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
-            if (acp_len > 0) {
-                std::wstring ws(static_cast<size_t>(acp_len), L'\0');
-                MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), ws.data(), acp_len);
+            const UINT detected = DetectLegacyCodePage(raw);
+            auto ws = detected ? DecodeCodePage(detected, MB_ERR_INVALID_CHARS, raw) : std::wstring{};
+            const UINT system_page = GetACP();
+            CPINFO system_info{};
+            if (ws.empty() && system_page != CP_UTF8 &&
+                GetCPInfo(system_page, &system_info) && system_info.MaxCharSize > 1) {
+                ws = DecodeCodePage(system_page, MB_ERR_INVALID_CHARS, raw);
+            }
+            if (ws.empty()) {
+                auto chinese = DecodeCodePage(54936, MB_ERR_INVALID_CHARS, raw);
+                // A short CJK heading may give the detector too little evidence.
+                if (std::count_if(chinese.begin(), chinese.end(), [](wchar_t ch) {
+                        return ch >= 0x4E00 && ch <= 0x9FFF;
+                    }) >= 2) {
+                    ws = std::move(chinese);
+                }
+            }
+            if (ws.empty()) ws = DecodeCodePage(CP_ACP, 0, raw);
+            if (!ws.empty()) {
                 out_utf8 = WideToUtf8(ws);
                 return true;
             }
