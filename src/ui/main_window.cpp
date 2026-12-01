@@ -750,6 +750,7 @@ LRESULT MainWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
             } else if (cmd == CMD_CUT && edit_mode_ && editor_.HasSelection()) {
                 CopyTextToClipboard(editor_.GetSelectedText(), L"");
                 editor_.DeleteSelection();
+                clicked_outline_heading_id_ = -1;
                 if (find_visible_ && !find_query_.empty()) RunSearch(find_query_, false);
                 UpdateWindowTitle();
                 InvalidateRect(hwnd_, nullptr, FALSE);
@@ -757,6 +758,7 @@ LRESULT MainWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
                 std::wstring pasted = ReadTextFromClipboard();
                 if (!pasted.empty()) {
                     editor_.PasteText(pasted);
+                    clicked_outline_heading_id_ = -1;
                     if (find_visible_ && !find_query_.empty()) RunSearch(find_query_, false);
                     UpdateWindowTitle();
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -764,6 +766,7 @@ LRESULT MainWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
             } else if (cmd == CMD_UNDO && edit_mode_) {
                 if (editor_.Undo()) {
                     editor_.EnsureCaretVisible();
+                    clicked_outline_heading_id_ = -1;
                     if (find_visible_ && !find_query_.empty()) RunSearch(find_query_, false);
                     UpdateWindowTitle();
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -771,6 +774,7 @@ LRESULT MainWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
             } else if (cmd == CMD_REDO && edit_mode_) {
                 if (editor_.Redo()) {
                     editor_.EnsureCaretVisible();
+                    clicked_outline_heading_id_ = -1;
                     if (find_visible_ && !find_query_.empty()) RunSearch(find_query_, false);
                     UpdateWindowTitle();
                     InvalidateRect(hwnd_, nullptr, FALSE);
