@@ -843,9 +843,9 @@ float OverUnderDelimiter::getMaxWidth(const Box* b, const Box* del, const Box* s
 sptr<Box> OverUnderDelimiter::createBox(Environment& env) {
   auto base = (_base == nullptr ? sptrOf<StrutBox>(0.f, 0.f, 0.f, 0.f) : _base->createBox(env));
   sptr<Box> del = DelimiterFactory::create(_symbol->getName(), env, base->_width);
-  // TODO
-  // no rotation needed
-  del = sptrOf<RotateBox>(del, -90.f, Rotation::cc);
+  // Keep the rotated delimiter's baseline at its top. A center pivot
+  // can leave negative ascent or descent, which HBox padding expands to zero.
+  del = sptrOf<RotateBox>(del, -90.f, Rotation::Bl);
 
   sptr<Box> sb(nullptr);
   if (_script != nullptr) {

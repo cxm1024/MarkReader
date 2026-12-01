@@ -379,6 +379,30 @@ static void TestSourceEditorUndoRedoAndFind() {
     assert(matches[0].line == 1 && matches[0].start == 0 && matches[0].length == 3);
 }
 
+static void TestMathLayout(const ThemePalette& theme, ImageCache& images) {
+    auto& math = MathEngine::Instance();
+    for (const auto* prefix : {LR"(\underbrace{a+b+c+d+e+f}_{\text{)",
+                               LR"(\overbrace{a+b+c+d+e+f}^{\text{)"}) {
+        const auto short_label = math.GetOrParse(std::wstring(prefix) + L"label}}", false);
+        const auto wide_label = math.GetOrParse(std::wstring(prefix) + L"label label label label label label}}", false);
+        assert(short_label && wide_label);
+        short_label->setTextSize(20.0f);
+        wide_label->setTextSize(20.0f);
+        assert(wide_label->getWidth() > short_label->getWidth());
+        assert(std::abs(wide_label->getHeight() - short_label->getHeight()) <= 1);
+    }
+
+    // Wide enough to trigger inline splitting at this viewport; only the
+    // relation before the outer environment is a valid split point.
+    const std::string env = R"(\begin{aligned} x &= a+b+c+d+e+f+g+h+i+j \\ y &= \begin{matrix}p+q&r+s\end{matrix}+k \end{aligned})";
+    DocumentLayout layout;
+    layout.Build(ParseMarkdownDocument("$" + env + "$"), 600.0f, 100, true, theme, images);
+    assert(layout.ExtractAllText() == Utf8ToWide("$" + env + "$"));
+
+    layout.Build(ParseMarkdownDocument("$abc=" + env + "$"), 600.0f, 100, true, theme, images);
+    assert(layout.ExtractAllText() == Utf8ToWide("$abc= " + env + "$"));
+}
+
 static void TestDocumentLayoutHorizontalShift() {
     // Pure metric checks across desktop-wide vs narrow viewports.
     const auto wide_a = DocumentLayout::ComputeHorizontalMetrics(1040.0f, 100, true);
@@ -400,6 +424,7 @@ static void TestDocumentLayoutHorizontalShift() {
     if (d2d.Initialize(hwnd, 128, 128, 96.0f)) {
         ImageCache images;
         const auto& theme = GetThemePalette(ThemeMode::Light);
+        TestMathLayout(theme, images);
         const std::string rich_md = R"(
 # Top Heading
 

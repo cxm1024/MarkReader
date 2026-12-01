@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <string_view>
 
 namespace mr {
 
@@ -99,7 +100,7 @@ struct InlineMathChunk {
     std::wstring compiled;
 };
 
-bool IsBreakableTeXRelCmd(const std::wstring& cmd) {
+bool IsBreakableTeXRelCmd(std::wstring_view cmd) {
     static const wchar_t* const kCmds[] = {
         L"le", L"leq", L"ge", L"geq", L"neq", L"ne", L"approx", L"equiv", L"propto",
         L"sim", L"simeq", L"cong", L"implies", L"iff", L"to", L"rightarrow", L"leftarrow",
@@ -118,7 +119,7 @@ bool IsOperandTailChar(wchar_t c) {
 }
 
 // Splits long inline LaTeX only at depth-0 relations/binary operators/commas so
-// long equations wrap naturally across text lines without breaking brackets or fractions.
+// long equations wrap naturally without breaking groups or environments.
 std::vector<InlineMathChunk> SplitInlineMathTopLevel(const std::wstring& tex) {
     std::vector<InlineMathChunk> out;
     const size_t n = tex.size();
@@ -126,6 +127,7 @@ std::vector<InlineMathChunk> SplitInlineMathTopLevel(const std::wstring& tex) {
     int delim_depth = 0;
     int round_depth = 0;
     int bracket_depth = 0;
+    std::vector<std::wstring_view> environments;
 
     size_t seg_start = 0;
     bool has_operand_before_op = false;
@@ -161,7 +163,30 @@ std::vector<InlineMathChunk> SplitInlineMathTopLevel(const std::wstring& tex) {
             }
             size_t j = i + 1;
             while (j < n && std::iswalpha(tex[j])) ++j;
-            std::wstring cmd = tex.substr(i + 1, j - (i + 1));
+            const auto cmd = std::wstring_view(tex).substr(i + 1, j - i - 1);
+
+            if (brace_depth == 0 && (cmd == L"begin" || cmd == L"end")) {
+                size_t open = j;
+                while (open < n && std::iswspace(tex[open])) ++open;
+                if (open == n || tex[open] != L'{') return {{tex, tex}};
+                const size_t close = tex.find(L'}', open + 1);
+                if (close == std::wstring::npos) return {{tex, tex}};
+                const auto name = std::wstring_view(tex).substr(open + 1, close - open - 1);
+                if (cmd == L"begin") {
+                    environments.push_back(name);
+                } else {
+                    if (environments.empty() || environments.back() != name) return {{tex, tex}};
+                    environments.pop_back();
+                }
+                i = close + 1;
+                last_non_ws = L'}';
+                has_operand_before_op = true;
+                continue;
+            }
+            if (!environments.empty()) {
+                i = j;
+                continue;
+            }
 
             if (cmd == L"left") {
                 ++delim_depth;
@@ -200,6 +225,8 @@ std::vector<InlineMathChunk> SplitInlineMathTopLevel(const std::wstring& tex) {
         } else if (c == L'}') {
             if (brace_depth > 0) --brace_depth;
             has_operand_before_op = true;
+        } else if (!environments.empty()) {
+            // Delimiters inside this box do not affect the surrounding formula.
         } else if (c == L'(' && brace_depth == 0 && delim_depth == 0) {
             ++round_depth;
         } else if (c == L')' && brace_depth == 0 && delim_depth == 0) {
@@ -234,6 +261,7 @@ std::vector<InlineMathChunk> SplitInlineMathTopLevel(const std::wstring& tex) {
         ++i;
     }
 
+    if (!environments.empty()) return {{tex, tex}};
     push_slice(n, false);
     if (out.size() <= 1) {
         out.clear();
