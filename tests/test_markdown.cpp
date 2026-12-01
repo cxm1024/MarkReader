@@ -313,6 +313,47 @@ static void TestSourceLinesAndSaveRoundtrip() {
     std::filesystem::remove(tmp, ec);
 }
 
+static void TestLoadTextEncodings() {
+    const auto file = std::filesystem::temp_directory_path() / "markreader_encoding_test.md";
+    auto check = [&](const std::string& bytes, const std::string& expected) {
+        std::wstring error;
+        std::string loaded;
+        assert(SaveTextFileUtf8(file.wstring(), bytes, error));
+        assert(LoadTextFileUtf8(file.wstring(), loaded, error));
+        assert(loaded == expected);
+    };
+    check("", "");
+    check("# UTF-8 中文\n", "# UTF-8 中文\n");
+    check("\xEF\xBB\xBF# 中文", "# 中文");
+    check(std::string("\xFF\xFE\x2D\x4E\x87\x65", 6), "中文");
+    check(std::string("\xFE\xFF\x4E\x2D\x65\x87", 6), "中文");
+    check("# \xD6\xD0\xCE\xC4\n", "# 中文\n");
+
+    // The detector is optional on older versions of Windows.
+    HMODULE icu = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (icu) {
+        const bool has_detector = GetProcAddress(icu, "ucsdet_detect") != nullptr;
+        FreeLibrary(icu);
+        if (has_detector) {
+            auto check_code_page = [&](UINT page, const wchar_t* text) {
+                const int size = WideCharToMultiByte(page, 0, text, -1, nullptr, 0, nullptr, nullptr);
+                assert(size > 1);
+                std::string bytes(size, '\0');
+                assert(WideCharToMultiByte(page, 0, text, -1, bytes.data(), size, nullptr, nullptr) == size);
+                bytes.pop_back();
+                check(bytes, WideToUtf8(text));
+            };
+            check_code_page(54936, L"# 中文标题\U00020000\n\n这是用于检测简体中文编码的 Markdown 文件。");
+            check_code_page(950, L"# 繁體中文標題\n\n這是一份用於測試編碼偵測的文件。我們正在閱讀文字。");
+            check_code_page(932, L"# 日本語のタイトル\n\nこれは文字コードを検出するためのテスト文書です。");
+            check_code_page(949, L"# 한글 제목\n\n이 문서는 문자 인코딩을 자동으로 확인하기 위한 테스트입니다.");
+            check_code_page(1252, L"# Résumé\n\nCafé déjà vu, naïve façade. “Voilà!”");
+            check_code_page(1251, L"# Пример\n\nПроверка автоматического определения кодировки русского текста.");
+        }
+    }
+    std::filesystem::remove(file);
+}
+
 static void TestMarkdownSourceHighlighter() {
     MarkdownFenceState st;
     auto h = HighlightMarkdownLine(L"# 标题 [链接](https://example.com) $x^2$", st);
@@ -529,6 +570,7 @@ int main() {
     TestSyntaxHighlighter();
     TestWelcomeShowcaseDoc();
     TestSourceLinesAndSaveRoundtrip();
+    TestLoadTextEncodings();
     TestMarkdownSourceHighlighter();
     TestSourceEditorUndoRedoAndFind();
     TestDocumentLayoutHorizontalShift();
