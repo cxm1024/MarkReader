@@ -6,6 +6,7 @@
 #include "render/d2d_context.h"
 #include "render/doc_layout.h"
 #include "render/image_loader.h"
+#include "ui/app_update.h"
 #include "ui/source_editor.h"
 #include "ui/theme.h"
 
@@ -46,6 +47,7 @@ private:
         D2D1_RECT_F btn_outline{};
         D2D1_RECT_F btn_open{};
         D2D1_RECT_F btn_edit{};
+        D2D1_RECT_F btn_update{};
         D2D1_RECT_F btn_find{};
         D2D1_RECT_F btn_zoom_out{};
         D2D1_RECT_F btn_zoom_reset{};
@@ -158,6 +160,9 @@ private:
     // Interactive state
     bool tracking_mouse_leave_ = false;
     int hovered_toolbar_btn_ = -1;
+    std::future<std::wstring> update_check_;
+    std::future<std::unique_ptr<UpdateInstaller>> update_download_;
+    std::wstring update_tag_;
     int hovered_outline_idx_ = -1;
     int hovered_copy_code_idx_ = -1;
     int copied_code_idx_ = -1;

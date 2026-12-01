@@ -9,8 +9,10 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace mr {
 
@@ -33,6 +35,7 @@ enum ToolbarBtnId {
     BTN_OUTLINE = 0,
     BTN_OPEN,
     BTN_EDIT,
+    BTN_UPDATE,
     BTN_FIND,
     BTN_ZOOM_OUT,
     BTN_ZOOM_RESET,
@@ -441,6 +444,7 @@ bool MainWindow::Create(HINSTANCE hinst, int nCmdShow, const std::wstring& initi
 
     ShowWindow(hwnd_, nCmdShow);
     UpdateWindow(hwnd_);
+    update_check_ = CheckForUpdate();
     return true;
 }
 
@@ -901,6 +905,7 @@ LRESULT MainWindow::OnNcHitTest(POINT screen_pt) const {
         if (RectContains(tr.btn_outline, x, y) ||
             RectContains(tr.btn_open, x, y) ||
             RectContains(tr.btn_edit, x, y) ||
+            RectContains(tr.btn_update, x, y) ||
             RectContains(tr.btn_find, x, y) ||
             RectContains(tr.btn_zoom_out, x, y) ||
             RectContains(tr.btn_zoom_reset, x, y) ||
@@ -964,18 +969,23 @@ MainWindow::ToolbarHitRects MainWindow::ComputeToolbarButtons(const D2D1_RECT_F&
     r.btn_max = D2D1::RectF(r.btn_close.left - cap_w, toolbar.top, r.btn_close.left, cap_bot);
     r.btn_min = D2D1::RectF(r.btn_max.left - cap_w, toolbar.top, r.btn_max.left, cap_bot);
 
-    float rx = r.btn_min.left - 16.0f;
-    r.btn_theme = D2D1::RectF(rx - 74.0f, y0, rx, y1);
-    rx -= 82.0f;
+    const bool compact = !update_tag_.empty() && toolbar.right < 660.0f;
+    float rx = r.btn_min.left - (compact ? 4.0f : 16.0f);
+    r.btn_theme = D2D1::RectF(rx - (compact ? 62.0f : 74.0f), y0, rx, y1);
+    rx = r.btn_theme.left - (compact ? 4.0f : 8.0f);
 
     r.btn_zoom_in = D2D1::RectF(rx - 28.0f, y0, rx, y1);
     rx -= 28.0f;
-    r.btn_zoom_reset = D2D1::RectF(rx - 50.0f, y0, rx, y1);
-    rx -= 50.0f;
+    r.btn_zoom_reset = D2D1::RectF(rx - (compact ? 42.0f : 50.0f), y0, rx, y1);
+    rx = r.btn_zoom_reset.left;
     r.btn_zoom_out = D2D1::RectF(rx - 28.0f, y0, rx, y1);
-    rx -= 36.0f;
+    rx = r.btn_zoom_out.left - (compact ? 0.0f : 8.0f);
 
-    r.btn_find = D2D1::RectF(rx - 34.0f, y0, rx, y1);
+    r.btn_find = D2D1::RectF(rx - (compact ? 28.0f : 34.0f), y0, rx, y1);
+    if (!update_tag_.empty()) {
+        rx = r.btn_find.left - 4.0f;
+        r.btn_update = D2D1::RectF(rx - 44.0f, y0, rx, y1);
+    }
     return r;
 }
 
@@ -1631,7 +1641,7 @@ void MainWindow::RenderToolbar(
 
     // Document title centered in the window horizontally with crisp foreground ink & normal size
     float safe_x0 = r.btn_edit.right + 16.0f;
-    float safe_x1 = r.btn_find.left - 16.0f;
+    float safe_x1 = (update_tag_.empty() ? r.btn_find.left : r.btn_update.left) - 16.0f;
     std::wstring disp_title = doc_.doc_title;
     if (edit_mode_ && editor_.IsModified() && !disp_title.empty()) {
         disp_title = L"\u2022 " + disp_title;
@@ -1661,6 +1671,18 @@ void MainWindow::RenderToolbar(
             brush->SetColor(t.text_primary);
             dc->DrawTextLayout(D2D1::Point2F(box_x, ty), tl.Get(), brush);
         }
+    }
+
+    if (!update_tag_.empty()) {
+        const bool busy = update_download_.valid();
+        const auto box = D2D1::RoundedRect(r.btn_update, 6.0f, 6.0f);
+        brush->SetColor(t.bg_elevated);
+        dc->FillRoundedRectangle(box, brush);
+        brush->SetColor(t.border);
+        dc->DrawRoundedRectangle(box, brush, 1.0f);
+        DrawButtonBox(dc, brush, r.btn_update, !busy && hovered_toolbar_btn_ == BTN_UPDATE, false, t);
+        DrawToolbarText(dc, brush, dw, r.btn_update, busy ? L"下载中" : L"更新", 12.5f, true,
+                        busy ? t.text_muted : t.text_primary);
     }
 
     // Vector Search icon
@@ -1732,10 +1754,12 @@ void MainWindow::RenderToolbar(
     DrawToolbarText(dc, brush, dw, text_r, theme_label, 12.0f, false, t.text_primary);
 
     // Subtle vertical divider before native caption buttons
-    float div_x = r.btn_min.left - 8.0f;
-    float div_cy = (toolbar.top + toolbar.bottom) * 0.5f;
-    brush->SetColor(t.border);
-    dc->FillRectangle(D2D1::RectF(div_x, div_cy - 9.0f, div_x + 1.0f, div_cy + 9.0f), brush);
+    if (r.btn_min.left - r.btn_theme.right > 8.0f) {
+        float div_x = r.btn_min.left - 8.0f;
+        float div_cy = (toolbar.top + toolbar.bottom) * 0.5f;
+        brush->SetColor(t.border);
+        dc->FillRectangle(D2D1::RectF(div_x, div_cy - 9.0f, div_x + 1.0f, div_cy + 9.0f), brush);
+    }
 
     // Window caption buttons (Minimize, Maximize/Restore, Close)
     const bool zoomed = IsZoomed(hwnd_) != FALSE;
@@ -2250,6 +2274,7 @@ void MainWindow::OnMouseMove(float x_dip, float y_dip, WPARAM wp) {
         if (RectContains(tr.btn_outline, x_dip, y_dip)) { hovered_toolbar_btn_ = BTN_OUTLINE; cursor = IDC_HAND; }
         else if (RectContains(tr.btn_open, x_dip, y_dip)) { hovered_toolbar_btn_ = BTN_OPEN; cursor = IDC_HAND; }
         else if (RectContains(tr.btn_edit, x_dip, y_dip)) { hovered_toolbar_btn_ = BTN_EDIT; cursor = IDC_HAND; }
+        else if (RectContains(tr.btn_update, x_dip, y_dip) && !update_download_.valid()) { hovered_toolbar_btn_ = BTN_UPDATE; cursor = IDC_HAND; }
         else if (RectContains(tr.btn_find, x_dip, y_dip)) { hovered_toolbar_btn_ = BTN_FIND; cursor = IDC_HAND; }
         else if (RectContains(tr.btn_zoom_out, x_dip, y_dip)) { hovered_toolbar_btn_ = BTN_ZOOM_OUT; cursor = IDC_HAND; }
         else if (RectContains(tr.btn_zoom_reset, x_dip, y_dip)) { hovered_toolbar_btn_ = BTN_ZOOM_RESET; cursor = IDC_HAND; }
@@ -2351,6 +2376,13 @@ void MainWindow::OnLButtonDown(float x_dip, float y_dip, WPARAM wp) {
         if (RectContains(tr.btn_outline, x_dip, y_dip)) ToggleOutline();
         else if (RectContains(tr.btn_open, x_dip, y_dip)) OpenFileDialog();
         else if (RectContains(tr.btn_edit, x_dip, y_dip)) ToggleEditMode();
+        else if (!update_tag_.empty() && RectContains(tr.btn_update, x_dip, y_dip)) {
+            if (!update_download_.valid()) {
+                update_download_ = DownloadUpdate(update_tag_);
+                if (!update_download_.valid()) ShowToast(L"无法开始下载更新");
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+        }
         else if (RectContains(tr.btn_find, x_dip, y_dip)) ShowFindBar(!find_visible_);
         else if (RectContains(tr.btn_zoom_out, x_dip, y_dip)) SetZoom(config_.zoom_percent - 10);
         else if (RectContains(tr.btn_zoom_reset, x_dip, y_dip)) SetZoom(100);
@@ -3138,6 +3170,20 @@ void MainWindow::OnTimer(UINT_PTR id) {
     }
 
     if (id == kTimerWatch) {
+        using namespace std::chrono_literals;
+        if (update_check_.valid() && update_check_.wait_for(0ms) == std::future_status::ready) {
+            update_tag_ = update_check_.get();
+            if (!update_tag_.empty()) InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        if (update_download_.valid() && update_download_.wait_for(0ms) == std::future_status::ready) {
+            auto installer = update_download_.get();
+            auto tag = std::exchange(update_tag_, {});
+            if (!installer || !installer->Open(hwnd_)) {
+                update_tag_ = std::move(tag);
+                ShowToast(installer ? L"无法打开安装包" : L"下载更新失败");
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         if (watcher_.HasChanged() && !(edit_mode_ && editor_.IsModified())) {
             ReloadCurrentFile(true);
         }

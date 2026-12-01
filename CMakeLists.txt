@@ -142,6 +142,7 @@ add_executable(MarkReader WIN32
     src/render/doc_layout.cpp
     src/ui/theme.cpp
     src/ui/source_editor.cpp
+    src/ui/app_update.cpp
     src/ui/main_window.cpp
     resources/app.rc
 )
@@ -182,6 +183,7 @@ add_custom_command(TARGET MarkReader POST_BUILD
 enable_testing()
 add_executable(markreader_tests
     tests/test_markdown.cpp
+    src/ui/app_update.cpp
     src/ui/source_editor.cpp
     src/ui/theme.cpp
     src/render/text_renderer.cpp
@@ -201,6 +203,7 @@ target_link_libraries(markreader_tests PRIVATE
     windowscodecs
     winhttp
     ole32
+    shell32
     shlwapi
     uuid
 )

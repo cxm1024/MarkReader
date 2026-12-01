@@ -7,6 +7,7 @@
 #include "core/types.h"
 #include "render/d2d_context.h"
 #include "render/doc_layout.h"
+#include "ui/app_update.h"
 #include "ui/source_editor.h"
 
 #include <windows.h>
@@ -518,7 +519,22 @@ $$
     DestroyWindow(hwnd);
 }
 
+static void TestUpdateVersion() {
+    const std::wstring prefix = L"https://github.com/cxm1024/MarkReader/releases/tag/";
+    auto newer = [&](const wchar_t* tag) { return NewerReleaseTag(prefix + tag, L"v1.2.0"); };
+    assert(newer(L"v1.10.0") == L"v1.10.0");
+    assert(newer(L"v1.2.1") == L"v1.2.1");
+    assert(newer(L"v2.0.0") == L"v2.0.0");
+    assert(newer(L"v1.2.0").empty());
+    assert(newer(L"v1.1.99").empty());
+    for (const auto* tag : {L"2.0.0", L"v2.0", L"v2.0.0.0", L"v2.0.0-rc.1", L"v02.0.0", L"v2.0.0/"}) {
+        assert(newer(tag).empty());
+    }
+    assert(NewerReleaseTag(L"https://github.com/other/MarkReader/releases/tag/v2.0.0", L"v1.2.0").empty());
+}
+
 int main() {
+    TestUpdateVersion();
     TestMarkdownOutlineAndSlugs();
     TestOutlineMathRanges();
     TestParagraphLineBreaks();
