@@ -1076,7 +1076,7 @@ void MainWindow::UpdateWindowTitle() {
     SetWindowTextW(hwnd_, title.c_str());
 }
 
-void MainWindow::RebuildLayout(bool preserve_anchor) {
+void MainWindow::RebuildLayout(bool preserve_anchor, LayoutChange change) {
     splitter_layout_pending_ = false;
     if (autoscroll_active_) StopAutoScroll();
     dragging_hscroll_kind_ = HScrollKind::None;
@@ -1091,7 +1091,8 @@ void MainWindow::RebuildLayout(bool preserve_anchor) {
     float vp_w = std::max(240.0f, vp.right - vp.left);
     bool sb_vis = (sb.right > sb.left);
 
-    layout_.Build(doc_, vp_w, config_.zoom_percent, sb_vis, GetThemePalette(config_.theme), images_);
+    layout_.Build(doc_, vp_w, config_.zoom_percent, sb_vis, GetThemePalette(config_.theme), images_,
+                  edit_mode_ ? LayoutChange::DocumentOrStyle : change);
 
     if (edit_mode_) {
         int top_line = preserve_anchor ? editor_.GetTopVisibleLine() : -1;
@@ -2094,7 +2095,7 @@ bool MainWindow::ApplyResize() {
 
     if (client_w_dip_ != old_width || dpi_ != old_dpi) {
         if (dpi_ != old_dpi || !TryShiftViewportLayout()) {
-            RebuildLayout(true);
+            RebuildLayout(true, dpi_ == old_dpi ? LayoutChange::ViewportOnly : LayoutChange::DocumentOrStyle);
         }
     } else {
         const float max_scroll = MaxDocScrollY();
@@ -2120,7 +2121,7 @@ void MainWindow::ApplySplitterLayout() {
     if (dragging_splitter_) {
         resize_timer_active_ = SetTimer(hwnd_, kTimerResize, kResizeIntervalMs, nullptr) != 0;
     }
-    RebuildLayout(true);
+    RebuildLayout(true, LayoutChange::ViewportOnly);
     UpdateImePosition();
 }
 

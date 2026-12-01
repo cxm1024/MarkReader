@@ -60,7 +60,7 @@ private:
     ToolbarHitRects ComputeToolbarButtons(const D2D1_RECT_F& toolbar) const;
     LRESULT OnNcHitTest(POINT screen_pt) const;
 
-    void RebuildLayout(bool preserve_scroll_ratio = true);
+    void RebuildLayout(bool preserve_anchor = true, LayoutChange change = LayoutChange::DocumentOrStyle);
     void Render();
     void RenderToolbar(ID2D1DeviceContext5* dc, ID2D1SolidColorBrush* brush, const ThemePalette& t, const D2D1_RECT_F& toolbar);
     void RenderSidebar(ID2D1DeviceContext5* dc, ID2D1SolidColorBrush* brush, const ThemePalette& t, const D2D1_RECT_F& sidebar);

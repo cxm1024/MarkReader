@@ -278,7 +278,11 @@ void DocumentLayout::Build(
     int zoom_percent,
     bool sidebar_visible,
     const ThemePalette& theme,
-    ImageCache& images) {
+    ImageCache& images,
+    LayoutChange change) {
+    if (change != LayoutChange::ViewportOnly || !has_built_layout_ || zoom_percent != built_zoom_percent_) {
+        table_column_metrics_.clear();
+    }
     decor_behind_.clear();
     decor_front_.clear();
     rich_items_.clear();
@@ -607,7 +611,8 @@ bool DocumentLayout::BuildParagraphItem(
     const LayoutContext& ctx,
     TextAlign align,
     RichTextItem& item,
-    float& out_height) {
+    float& out_height,
+    bool bold_runs) {
     item = {};
     out_height = 0.0f;
     std::wstring& disp = item.text;
@@ -738,7 +743,7 @@ bool DocumentLayout::BuildParagraphItem(
         SpanStyleApply s;
         s.start = start;
         s.len = len;
-        s.bold = run.bold || is_heading;
+        s.bold = run.bold || is_heading || bold_runs;
         s.italic = run.italic;
         s.strike = run.strike;
         s.underline = run.underline || run.is_link;
@@ -1002,6 +1007,44 @@ float DocumentLayout::LayoutImageBlock(
     return bottom_y + 4.0f * ctx.scale;
 }
 
+DocumentLayout::TableColumnMetrics DocumentLayout::MeasureTableColumns(
+    const Block& b, float pad_x, float cell_size, const LayoutContext& ctx) {
+    const uint32_t cols = b.table_cols;
+    TableColumnMetrics result;
+    result.minimum.assign(cols, 76.0f * ctx.scale);
+    result.natural = result.minimum;
+    result.complete = true;
+    for (const auto& row : b.table_rows) {
+        for (uint32_t c = 0; c < cols && c < row.cells.size(); ++c) {
+            const auto& cell = row.cells[c];
+            RichTextItem meas;
+            float mh = 0.0f;
+            if (!BuildParagraphItem(cell.content, 8000.0f, cell_size, false, 0,
+                                    ctx.theme->text_primary, ctx, cell.align, meas, mh, row.is_header)) {
+                if (!meas.text.empty()) result.complete = false;
+                continue;
+            }
+            DWRITE_TEXT_METRICS tm{};
+            float min_w = 0.0f;
+            if (FAILED(meas.layout->GetMetrics(&tm)) || FAILED(meas.layout->DetermineMinWidth(&min_w))) {
+                result.complete = false;
+                continue;
+            }
+            const float padding = 2.0f * pad_x + 4.0f * ctx.scale;
+            const float nat_w = tm.widthIncludingTrailingWhitespace + padding;
+            min_w += padding;
+            if (row.is_header) {
+                // Keep short headers on 1-2 readable lines rather than wrapping per-character.
+                min_w = std::max(min_w, std::min(nat_w, 128.0f * ctx.scale));
+            }
+            result.minimum[c] = std::max(result.minimum[c], min_w);
+            result.natural[c] = std::max(result.natural[c], nat_w);
+        }
+    }
+
+    return result;
+}
+
 float DocumentLayout::LayoutTable(
     const Block& b, float x, float y, float width, const LayoutContext& ctx) {
     if (b.table_rows.empty() || b.table_cols == 0) return y;
@@ -1009,37 +1052,16 @@ float DocumentLayout::LayoutTable(
     const float pad_x = 12.0f * ctx.scale;
     const float pad_y = 9.0f * ctx.scale;
     const float cell_size = ctx.body_size * 0.94f;
-
-    // Pass 1: Measure true DirectWrite minimum (unbreakable inline math/tokens) & natural widths per column.
-    std::vector<float> col_min(cols, 76.0f * ctx.scale);
-    std::vector<float> col_nat(cols, 76.0f * ctx.scale);
-    for (const auto& row : b.table_rows) {
-        for (uint32_t c = 0; c < cols && c < row.cells.size(); ++c) {
-            ParagraphData cell_p = row.cells[c].content;
-            if (row.is_header) {
-                for (auto& run : cell_p.runs) run.bold = true;
-            }
-            RichTextItem meas;
-            float mh = 0.0f;
-            if (BuildParagraphItem(cell_p, 8000.0f, cell_size, false, 0,
-                                   ctx.theme->text_primary, ctx, row.cells[c].align, meas, mh) &&
-                meas.layout) {
-                DWRITE_TEXT_METRICS tm{};
-                meas.layout->GetMetrics(&tm);
-                float nat_w = tm.widthIncludingTrailingWhitespace + 2.0f * pad_x + 4.0f * ctx.scale;
-                float min_w = 0.0f;
-                meas.layout->DetermineMinWidth(&min_w);
-                min_w += 2.0f * pad_x + 4.0f * ctx.scale;
-                if (row.is_header) {
-                    // Keep short headers on 1-2 readable lines rather than wrapping per-character.
-                    min_w = std::max(min_w, std::min(nat_w, 128.0f * ctx.scale));
-                }
-                col_min[c] = std::max(col_min[c], min_w);
-                col_nat[c] = std::max(col_nat[c], nat_w);
-            }
-        }
+    const size_t index = table_items_.size();
+    if (index == table_column_metrics_.size()) {
+        table_column_metrics_.emplace_back();
     }
-
+    auto& metrics = table_column_metrics_[index];
+    if (!metrics.complete || metrics.minimum.size() != cols) {
+        metrics = MeasureTableColumns(b, pad_x, cell_size, ctx);
+    }
+    const auto& col_min = metrics.minimum;
+    const auto& col_nat = metrics.natural;
     const float target_cap = ((cols >= 5) ? 215.0f : 270.0f) * ctx.scale;
     const float floor_cap = 152.0f * ctx.scale;
     std::vector<float> col_target(cols);
@@ -1097,15 +1119,12 @@ float DocumentLayout::LayoutTable(
         for (uint32_t c = 0; c < cols; ++c) {
             float cw = col_widths[c];
             if (c < row.cells.size()) {
-                ParagraphData cell_p = row.cells[c].content;
-                if (row.is_header) {
-                    for (auto& run : cell_p.runs) run.bold = true;
-                }
+                const auto& cell = row.cells[c];
+                const float text_width = std::max(24.0f, cw - 2.0f * pad_x);
                 RichTextItem item;
                 float ch = 0.0f;
-                if (BuildParagraphItem(
-                        cell_p, std::max(24.0f, cw - 2.0f * pad_x), cell_size,
-                        false, 0, ctx.theme->text_primary, ctx, row.cells[c].align, item, ch)) {
+                if (BuildParagraphItem(cell.content, text_width, cell_size, false, 0,
+                                       ctx.theme->text_primary, ctx, cell.align, item, ch, row.is_header)) {
                     ch += 2.0f * ctx.scale;  // Extra descender/CJK clearance above bottom border
                     item.rect = D2D1::RectF(cur_x + pad_x, cur_y + pad_y, cur_x + cw - pad_x, cur_y + pad_y + ch);
                     item.table_idx = tbl_idx;
@@ -1256,11 +1275,13 @@ void DocumentLayout::Render(
 
     auto paint_sel_and_search = [&](IDWriteTextLayout* tl, uint32_t text_len, int sel_id, float ox, float oy) {
         if (!tl || text_len == 0) return;
-        for (size_t mi = 0; mi < search_matches.size(); ++mi) {
-            const auto& m = search_matches[mi];
-            if (m.selectable_id != sel_id) continue;
-            brush->SetColor((static_cast<int>(mi) == active_search_idx) ? theme.search_active_bg : theme.search_match_bg);
-            for (const auto& hb : HitTestRangeBoxes(tl, m.start, m.length, ox, oy)) {
+        // FindAllMatches emits matches in selectable order, including table cells.
+        auto match = std::lower_bound(search_matches.begin(), search_matches.end(), sel_id,
+            [](const SearchMatch& m, int id) { return m.selectable_id < id; });
+        for (; match != search_matches.end() && match->selectable_id == sel_id; ++match) {
+            const auto index = match - search_matches.begin();
+            brush->SetColor(index == active_search_idx ? theme.search_active_bg : theme.search_match_bg);
+            for (const auto& hb : HitTestRangeBoxes(tl, match->start, match->length, ox, oy)) {
                 dc->FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(hb.left, hb.top, hb.left + hb.width, hb.top + hb.height), 2.5f, 2.5f),
                     brush.Get());
@@ -1324,9 +1345,11 @@ void DocumentLayout::Render(
         const float gy0 = tbl.body_rect.top;
         const float gy1 = tbl.body_rect.bottom;
 
-        for (size_t r = 0; r < tbl.rows.size(); ++r) {
-            const auto& row = tbl.rows[r];
-            if (!is_visible(row.rect)) continue;
+        const auto first_row = std::lower_bound(tbl.rows.begin(), tbl.rows.end(), vis_top,
+            [](const TableRowItem& row, float y) { return row.rect.bottom < y; });
+        for (auto it = first_row; it != tbl.rows.end() && it->rect.top <= vis_bot; ++it) {
+            const auto& row = *it;
+            const auto r = it - tbl.rows.begin();
 
             if (row.is_header) brush->SetColor(theme.table_header_bg);
             else if (r % 2 == 1) brush->SetColor(theme.table_stripe_bg);
