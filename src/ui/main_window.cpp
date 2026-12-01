@@ -1269,6 +1269,7 @@ void MainWindow::OnChar(wchar_t ch) {
 
     if (edit_mode_ && !find_focused_) {
         if (editor_.OnChar(ch)) {
+            clicked_outline_heading_id_ = -1;
             editor_caret_visible_ = true;
             if (find_visible_ && !find_query_.empty()) RunSearch(find_query_, false);
             UpdateWindowTitle();
@@ -1324,6 +1325,7 @@ void MainWindow::RunSearch(const std::wstring& query, bool jump_to_first) {
                 }
             }
             editor_.ScrollMatchIntoView(editor_find_matches_[active_match_idx_]);
+            clicked_outline_heading_id_ = -1;
         } else if (active_match_idx_ >= static_cast<int>(editor_find_matches_.size())) {
             active_match_idx_ = 0;
         }
@@ -1357,6 +1359,7 @@ void MainWindow::JumpToMatch(int delta) {
         if (active_match_idx_ < 0) active_match_idx_ = 0;
         else active_match_idx_ = (active_match_idx_ + delta % n + n) % n;
         editor_.ScrollMatchIntoView(editor_find_matches_[active_match_idx_]);
+        clicked_outline_heading_id_ = -1;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
@@ -1395,6 +1398,7 @@ bool MainWindow::SaveCurrentDocument(bool show_toast) {
     editor_.MarkSaved();
     watcher_.Watch(doc_.file_path);
     doc_ = ParseMarkdownDocument(source_utf8_, doc_.file_path);
+    clicked_outline_heading_id_ = -1;
     UpdateWindowTitle();
     if (show_toast) ShowToast(L"已保存");
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1434,6 +1438,7 @@ void MainWindow::ToggleEditMode() {
     if (!edit_mode_) {
         int anchor_line = layout_.CaptureSourceLineAtY(scroll_y_);
         edit_mode_ = true;
+        clicked_outline_heading_id_ = -1;
         selection_.Clear();
         lightbox_image_idx_ = -1;
         hovered_link_url_.clear();
@@ -1796,7 +1801,7 @@ void MainWindow::RenderSidebar(
         int active_id = clicked_outline_heading_id_ >= 0
             ? clicked_outline_heading_id_
             : layout_.FindActiveHeadingId(target_scroll_y_);
-        if (edit_mode_) {
+        if (edit_mode_ && clicked_outline_heading_id_ < 0) {
             int top_ln = editor_.GetTopVisibleLine();
             active_id = doc_.outline.front().heading_id;
             for (const auto& entry : doc_.outline) {
@@ -2169,6 +2174,7 @@ void MainWindow::OnMouseMove(float x_dip, float y_dip, WPARAM wp) {
         float denom = std::max(1.0f, track_h - thumb_h);
         float ratio = std::clamp((y_dip - vs.top - vscroll_drag_offset_) / denom, 0.0f, 1.0f);
         if (edit_mode_) {
+            clicked_outline_heading_id_ = -1;
             editor_.SetScrollY(ratio * max_s);
             UpdateImePosition();
         } else {
@@ -2421,6 +2427,7 @@ void MainWindow::OnLButtonDown(float x_dip, float y_dip, WPARAM wp) {
             int idx = static_cast<int>((y_dip - (list_top + 6.0f) + outline_scroll_y_) / kOutlineRowH);
             if (idx >= 0 && idx < static_cast<int>(doc_.outline.size())) {
                 if (edit_mode_) {
+                    clicked_outline_heading_id_ = doc_.outline[idx].heading_id;
                     editor_.SetCaretToLine(doc_.outline[idx].source_line);
                     editor_caret_visible_ = true;
                     UpdateImePosition();
@@ -2452,6 +2459,7 @@ void MainWindow::OnLButtonDown(float x_dip, float y_dip, WPARAM wp) {
             vscroll_drag_offset_ = thumb_h * 0.5f;
             float ratio = std::clamp((y_dip - vs.top - vscroll_drag_offset_) / std::max(1.0f, track_h - thumb_h), 0.0f, 1.0f);
             if (edit_mode_) {
+                clicked_outline_heading_id_ = -1;
                 editor_.SetScrollY(ratio * max_s);
                 UpdateImePosition();
             } else {
@@ -2467,6 +2475,7 @@ void MainWindow::OnLButtonDown(float x_dip, float y_dip, WPARAM wp) {
     if (edit_mode_) {
         if (RectContains(vp, x_dip, y_dip)) {
             if (editor_.OnLButtonDown(x_dip, y_dip, (wp & MK_SHIFT) != 0)) {
+                clicked_outline_heading_id_ = -1;
                 editor_caret_visible_ = true;
                 UpdateImePosition();
                 SetCapture(hwnd_);
@@ -2731,6 +2740,7 @@ void MainWindow::OnMouseWheel(float x_dip, float y_dip, int delta, bool horizont
 
     if (edit_mode_) {
         if (!horizontal) {
+            clicked_outline_heading_id_ = -1;
             float step = -static_cast<float>(delta) / 120.0f * 88.0f;
             editor_.ScrollBy(step);
             if (!anim_timer_active_) {
@@ -2974,6 +2984,7 @@ void MainWindow::OnKeyDown(WPARAM vk) {
             }
         }
         if (handled) {
+            clicked_outline_heading_id_ = -1;
             editor_caret_visible_ = true;
             if (mutated && find_visible_ && !find_query_.empty()) {
                 RunSearch(find_query_, false);
@@ -3121,7 +3132,10 @@ void MainWindow::OnTimer(UINT_PTR id) {
                 float old_y = editor_.ScrollY();
                 editor_.SetScrollY(old_y + speed);
                 changed = (std::abs(editor_.ScrollY() - old_y) > 0.1f);
-                if (changed) UpdateImePosition();
+                if (changed) {
+                    clicked_outline_heading_id_ = -1;
+                    UpdateImePosition();
+                }
             } else {
                 float old_y = scroll_y_;
                 const float next_y = std::clamp(scroll_y_ + speed, 0.0f, MaxDocScrollY());
