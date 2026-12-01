@@ -1215,7 +1215,8 @@ MarkdownDocument ParseMarkdownDocument(const std::string& utf8_markdown, const s
                    MD_FLAG_ADMONITIONS |
                    MD_FLAG_FOOTNOTES |
                    MD_FLAG_HIGHLIGHT |
-                   MD_FLAG_SUPERSCRIPTS;
+                   MD_FLAG_SUPERSCRIPTS |
+                   MD_FLAG_STRICT_LIST_INDENT;
     parser.enter_block = OnEnterBlock;
     parser.leave_block = OnLeaveBlock;
     parser.enter_span = OnEnterSpan;

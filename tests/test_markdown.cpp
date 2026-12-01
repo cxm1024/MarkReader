@@ -69,6 +69,37 @@ static void TestParagraphLineBreaks() {
     assert(heading.outline[0].slug == "first-line-second-line");
 }
 
+static void TestStrictListIndentation() {
+    const auto doc = ParseMarkdownDocument(
+        "- First item\n- Second item\n**Outside**\nNext line\n");
+    assert(doc.blocks.size() == 2);
+    assert(doc.blocks[0].kind == Block::Kind::List && doc.blocks[0].list_items.size() == 2);
+    assert(doc.blocks[0].list_items[1].children[0].inline_content.plain_text == L"Second item");
+    assert(doc.blocks[1].kind == Block::Kind::Paragraph);
+    assert(doc.blocks[1].inline_content.plain_text == L"Outside\nNext line");
+
+    const auto nested = ParseMarkdownDocument(
+        "10. Parent\r\n\tTabbed continuation\r\n    - Child\r\n      Child continuation\r\n"
+        "    Back in parent\r\n   Not indented enough\r\n");
+    assert(nested.blocks.size() == 2);
+    assert(nested.blocks[0].kind == Block::Kind::List && nested.blocks[0].list_start == 10);
+    const auto& parent = nested.blocks[0].list_items[0].children;
+    assert(parent.size() == 3);
+    assert(parent[0].inline_content.plain_text == L"Parent\nTabbed continuation");
+    assert(parent[1].kind == Block::Kind::List && parent[1].list_items.size() == 1);
+    assert(parent[1].list_items[0].children[0].inline_content.plain_text == L"Child\nChild continuation");
+    assert(parent[2].inline_content.plain_text == L"Back in parent");
+    assert(nested.blocks[1].inline_content.plain_text == L"Not indented enough");
+
+    const auto quoted = ParseMarkdownDocument(
+        "> - Quoted item\n>   Continuation\n> Outside the list\nLazy quote continuation\n");
+    assert(quoted.blocks.size() == 1 && quoted.blocks[0].kind == Block::Kind::BlockQuote);
+    const auto& quote = quoted.blocks[0].children;
+    assert(quote.size() == 2 && quote[0].kind == Block::Kind::List);
+    assert(quote[0].list_items[0].children[0].inline_content.plain_text == L"Quoted item\nContinuation");
+    assert(quote[1].inline_content.plain_text == L"Outside the list\nLazy quote continuation");
+}
+
 static void TestInlineAndDisplayMath() {
     const std::string md = R"(
 Inline $E = mc^2$ and \(a^2 + b^2 = c^2\) inside text.
@@ -466,6 +497,7 @@ int main() {
     TestMarkdownOutlineAndSlugs();
     TestOutlineMathRanges();
     TestParagraphLineBreaks();
+    TestStrictListIndentation();
     TestInlineAndDisplayMath();
     TestConsecutiveCodeFences();
     TestImagesTablesAndAdmonitions();

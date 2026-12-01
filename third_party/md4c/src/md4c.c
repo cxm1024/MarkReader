@@ -7030,8 +7030,17 @@ md_analyze_line(MD_CTX* ctx, OFF beg, OFF* p_end,
         /* By default, we are normal text line. */
         line->type = MD_LINE_TEXT;
         if(pivot_line->type == MD_LINE_TEXT  &&  n_brothers + n_children == 0) {
-            /* Lazy continuation. */
-            n_parents = ctx->n_containers;
+            /* Lazy continuation. With strict list indentation, only quote
+             * containers may be skipped. */
+            int i = n_parents;
+            if(ctx->parser.flags & MD_FLAG_STRICT_LIST_INDENT) {
+                while(i < ctx->n_containers  &&  ctx->containers[i].ch == _T('>'))
+                    i++;
+            } else {
+                i = ctx->n_containers;
+            }
+            if(i == ctx->n_containers)
+                n_parents = i;
         }
 
         /* Check for task mark. */
