@@ -28,7 +28,8 @@ public:
     HWND Handle() const { return hwnd_; }
 
     void OpenFile(const std::wstring& path, bool push_history = true);
-    void LoadMarkdownString(const std::string& utf8, const std::wstring& virtual_title, const std::wstring& real_path = L"");
+    void LoadMarkdownString(const std::string& utf8, const std::wstring& virtual_title,
+                            const std::wstring& real_path = L"", bool used_legacy_encoding = false);
 
 private:
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -141,6 +142,7 @@ private:
 
     MarkdownDocument doc_;
     std::string source_utf8_;
+    bool used_legacy_encoding_ = false;
     DocumentLayout layout_;
     TextSelection selection_;
     SourceEditor editor_;

@@ -996,7 +996,8 @@ MainWindow::ToolbarHitRects MainWindow::ComputeToolbarButtons(const D2D1_RECT_F&
 void MainWindow::OpenFile(const std::wstring& path, bool push_history) {
     std::string utf8;
     std::wstring err;
-    if (!LoadTextFileUtf8(path, utf8, err)) {
+    bool used_legacy_encoding = false;
+    if (!LoadTextFileUtf8(path, utf8, err, &used_legacy_encoding)) {
         ShowToast(err);
         return;
     }
@@ -1014,18 +1015,20 @@ void MainWindow::OpenFile(const std::wstring& path, bool push_history) {
     AddRecentFile(config_, path);
     SaveAppConfig(config_);
     watcher_.Watch(path);
-    LoadMarkdownString(utf8, L"", path);
+    LoadMarkdownString(utf8, L"", path, used_legacy_encoding);
 }
 
 void MainWindow::ReloadCurrentFile(bool show_toast) {
     if (doc_.file_path.empty()) return;
     std::string utf8;
     std::wstring err;
-    if (!LoadTextFileUtf8(doc_.file_path, utf8, err)) return;
+    bool used_legacy_encoding = false;
+    if (!LoadTextFileUtf8(doc_.file_path, utf8, err, &used_legacy_encoding)) return;
 
     ScrollAnchor anchor = layout_.CaptureScrollAnchor(scroll_y_);
     int edit_top_line = edit_mode_ ? editor_.GetTopVisibleLine() : 0;
     source_utf8_ = utf8;
+    used_legacy_encoding_ = used_legacy_encoding;
     doc_ = ParseMarkdownDocument(utf8, doc_.file_path);
     clicked_outline_heading_id_ = -1;
     selection_.Clear();
@@ -1046,8 +1049,10 @@ void MainWindow::ReloadCurrentFile(bool show_toast) {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::LoadMarkdownString(const std::string& utf8, const std::wstring& virtual_title, const std::wstring& real_path) {
+void MainWindow::LoadMarkdownString(const std::string& utf8, const std::wstring& virtual_title,
+                                    const std::wstring& real_path, bool used_legacy_encoding) {
     edit_mode_ = false;
+    used_legacy_encoding_ = used_legacy_encoding;
     source_utf8_ = utf8;
     doc_ = ParseMarkdownDocument(utf8, real_path);
     if (!virtual_title.empty() && real_path.empty()) {
@@ -1402,6 +1407,12 @@ bool MainWindow::SaveCurrentDocument(bool show_toast) {
         return true;
     }
 
+    if (used_legacy_encoding_ && MessageBoxW(hwnd_,
+            L"此文件的编码是自动猜测的，文字可能有误。请确认内容正确后再将原文件覆盖为 UTF-8。\n\n是否覆盖保存？",
+            L"保存旧编码文件", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+        return false;
+    }
+
     std::wstring err;
     if (!SaveTextFileUtf8(doc_.file_path, updated, err)) {
         ShowToast(err);
@@ -1410,6 +1421,7 @@ bool MainWindow::SaveCurrentDocument(bool show_toast) {
     }
 
     source_utf8_ = std::move(updated);
+    used_legacy_encoding_ = false;
     editor_.MarkSaved();
     watcher_.Watch(doc_.file_path);
     doc_ = ParseMarkdownDocument(source_utf8_, doc_.file_path);

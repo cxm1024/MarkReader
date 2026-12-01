@@ -243,17 +243,22 @@ private:
     }
 };
 
-UINT DetectLegacyCodePage(const std::string& bytes) {
+struct LegacyEncoding {
+    UINT code_page = 0;
+    int32_t confidence = 0;
+};
+
+LegacyEncoding DetectLegacyCodePage(const std::string& bytes) {
     static const IcuCharsetDetector icu;
-    if (!icu.open || !icu.close || !icu.set_text || !icu.detect || !icu.name || !icu.confidence) return 0;
+    if (!icu.open || !icu.close || !icu.set_text || !icu.detect || !icu.name || !icu.confidence) return {};
 
     int32_t status = 0;
     auto* detector = icu.open(&status);
-    if (!detector) return 0;
+    if (!detector) return {};
     icu.set_text(detector, bytes.data(), static_cast<int32_t>(std::min<size_t>(bytes.size(), 65536)), &status);
     const auto* match = icu.detect(detector, &status);
-    const char* name = match && status <= 0 && icu.confidence(match, &status) >= 20
-        ? icu.name(match, &status) : nullptr;
+    const int32_t confidence = match && status <= 0 ? icu.confidence(match, &status) : 0;
+    const char* name = confidence >= 20 && status <= 0 ? icu.name(match, &status) : nullptr;
     const std::string_view encoding = name && status <= 0 ? name : "";
     static constexpr std::pair<std::string_view, UINT> code_pages[] = {
         {"GB18030", 54936}, {"Big5", 950}, {"Shift_JIS", 932}, {"EUC-JP", 51932},
@@ -272,12 +277,46 @@ UINT DetectLegacyCodePage(const std::string& bytes) {
         }
     }
     icu.close(detector);
-    return code_page;
+    return {code_page, confidence};
+}
+
+UINT SystemLegacyCodePage() {
+    // GetACP can return UTF-8 because of our manifest, regardless of the system locale.
+    DWORD page = 0;
+    GetLocaleInfoEx(LOCALE_NAME_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                    reinterpret_cast<wchar_t*>(&page), sizeof(page) / sizeof(wchar_t));
+    return page == CP_UTF8 ? 0 : page;
+}
+
+std::wstring DecodeLegacy(const std::string& bytes) {
+    const auto detected = DetectLegacyCodePage(bytes);
+    const auto decode = [&](UINT page) {
+        return page ? DecodeCodePage(page, MB_ERR_INVALID_CHARS, bytes) : std::wstring{};
+    };
+    if (detected.confidence >= 50) {
+        if (auto text = decode(detected.code_page); !text.empty()) return text;
+    }
+
+    const UINT system_page = SystemLegacyCodePage();
+    CPINFO info{};
+    // Weak single-byte guesses often misread short East Asian text on its native system.
+    if (system_page && GetCPInfo(system_page, &info) && info.MaxCharSize > 1) {
+        if (auto text = decode(system_page); !text.empty()) return text;
+    }
+    if (detected.confidence < 50) {
+        if (auto text = decode(detected.code_page); !text.empty()) return text;
+    }
+    if (system_page && info.MaxCharSize <= 1) {
+        if (auto text = decode(system_page); !text.empty()) return text;
+    }
+    return decode(1252);
 }
 
 }  // namespace
 
-bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstring& out_error) {
+bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstring& out_error,
+                      bool* used_legacy_encoding) {
+    if (used_legacy_encoding) *used_legacy_encoding = false;
     HANDLE hFile = CreateFileW(
         path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -350,28 +389,14 @@ bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstr
     if (!raw.empty()) {
         int valid = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
         if (valid == 0 && GetLastError() == ERROR_NO_UNICODE_TRANSLATION) {
-            const UINT detected = DetectLegacyCodePage(raw);
-            auto ws = detected ? DecodeCodePage(detected, MB_ERR_INVALID_CHARS, raw) : std::wstring{};
-            const UINT system_page = GetACP();
-            CPINFO system_info{};
-            if (ws.empty() && system_page != CP_UTF8 &&
-                GetCPInfo(system_page, &system_info) && system_info.MaxCharSize > 1) {
-                ws = DecodeCodePage(system_page, MB_ERR_INVALID_CHARS, raw);
+            auto text = DecodeLegacy(raw);
+            if (text.empty()) {
+                out_error = L"无法识别文件编码";
+                return false;
             }
-            if (ws.empty()) {
-                auto chinese = DecodeCodePage(54936, MB_ERR_INVALID_CHARS, raw);
-                // A short CJK heading may give the detector too little evidence.
-                if (std::count_if(chinese.begin(), chinese.end(), [](wchar_t ch) {
-                        return ch >= 0x4E00 && ch <= 0x9FFF;
-                    }) >= 2) {
-                    ws = std::move(chinese);
-                }
-            }
-            if (ws.empty()) ws = DecodeCodePage(CP_ACP, 0, raw);
-            if (!ws.empty()) {
-                out_utf8 = WideToUtf8(ws);
-                return true;
-            }
+            out_utf8 = WideToUtf8(text);
+            if (used_legacy_encoding) *used_legacy_encoding = true;
+            return true;
         }
     }
 

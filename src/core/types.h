@@ -149,7 +149,8 @@ bool IsRemoteUrl(const std::wstring& url);
 bool IsWindowsAbsolutePath(const std::wstring& path);
 std::wstring GetExecutableDir();
 
-bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstring& out_error);
+bool LoadTextFileUtf8(const std::wstring& path, std::string& out_utf8, std::wstring& out_error,
+                      bool* used_legacy_encoding = nullptr);
 bool SaveTextFileUtf8(const std::wstring& path, const std::string& utf8, std::wstring& out_error);
 AppConfig LoadAppConfig();
 void SaveAppConfig(const AppConfig& cfg);
