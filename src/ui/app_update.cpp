@@ -14,7 +14,7 @@
 namespace mr {
 namespace {
 
-constexpr std::wstring_view kCurrentVersion = L"v1.2.0";
+constexpr std::wstring_view kCurrentVersion = L"v1.2.1";
 constexpr wchar_t kGitHub[] = L"github.com";
 constexpr wchar_t kAssetHost[] = L"release-assets.githubusercontent.com";
 constexpr wchar_t kLatest[] = L"/cxm1024/MarkReader/releases/latest";
