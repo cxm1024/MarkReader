@@ -1158,11 +1158,15 @@ int OnText(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata) 
         case MD_TEXT_NULLCHAR:
             b->AppendTextToCurrentParagraph(L"\uFFFD", InlineRun::Kind::Text);
             break;
+        case MD_TEXT_SOFTBR:
+            // Keep multiline heading labels and their anchors unchanged.
+            if (b->in_heading) {
+                b->AppendTextToCurrentParagraph(L" ", InlineRun::Kind::Text);
+                break;
+            }
+            [[fallthrough]];
         case MD_TEXT_BR:
             b->AppendTextToCurrentParagraph(L"\n", InlineRun::Kind::LineBreak);
-            break;
-        case MD_TEXT_SOFTBR:
-            b->AppendTextToCurrentParagraph(L" ", InlineRun::Kind::Text);
             break;
         case MD_TEXT_HTML:
             b->ProcessRawHtml(std::string(text, size), false);

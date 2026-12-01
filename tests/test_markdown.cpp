@@ -51,6 +51,24 @@ static void TestOutlineMathRanges() {
     assert(doc.outline[1].math_ranges.empty());
 }
 
+static void TestParagraphLineBreaks() {
+    for (const std::string newline : {"\n", "\r\n"}) {
+        const auto doc = ParseMarkdownDocument(
+            "First line" + newline + "Second line" + newline + newline + "Next paragraph");
+        assert(doc.blocks.size() == 2);
+        assert(doc.blocks[0].kind == Block::Kind::Paragraph && doc.blocks[1].kind == Block::Kind::Paragraph);
+        const auto& first = doc.blocks[0].inline_content;
+        assert(first.plain_text == L"First line\nSecond line");
+        assert(first.runs.size() == 3 && first.runs[1].kind == InlineRun::Kind::LineBreak);
+        assert(doc.blocks[1].inline_content.plain_text == L"Next paragraph");
+    }
+
+    const auto heading = ParseMarkdownDocument("First line\nSecond line\n===\n");
+    assert(heading.outline.size() == 1);
+    assert(heading.outline[0].title == L"First line Second line");
+    assert(heading.outline[0].slug == "first-line-second-line");
+}
+
 static void TestInlineAndDisplayMath() {
     const std::string md = R"(
 Inline $E = mc^2$ and \(a^2 + b^2 = c^2\) inside text.
@@ -429,6 +447,16 @@ $$
         assert(!shifted.TryShiftViewport(960.0f, 110, true));
         assert(!shifted.TryShiftViewport(960.0f, 100, false));
 
+        auto height = [&](const char* md) {
+            DocumentLayout layout;
+            layout.Build(ParseMarkdownDocument(md), 960.0f, 100, true, theme, images);
+            return layout.TotalHeight();
+        };
+        const float soft_break = height("First line\nSecond line");
+        assert(soft_break > height("First line Second line"));
+        assert(std::abs(soft_break - height("First line  \nSecond line")) < 0.01f);
+        assert(soft_break < height("First line\n\nSecond line"));
+
         MathEngine::Instance().Shutdown();
     }
     DestroyWindow(hwnd);
@@ -437,6 +465,7 @@ $$
 int main() {
     TestMarkdownOutlineAndSlugs();
     TestOutlineMathRanges();
+    TestParagraphLineBreaks();
     TestInlineAndDisplayMath();
     TestConsecutiveCodeFences();
     TestImagesTablesAndAdmonitions();
