@@ -159,6 +159,10 @@ private:
     float outline_scroll_y_ = 0.0f;
     int clicked_outline_heading_id_ = -1;
     bool anim_timer_active_ = false;
+    bool outline_highlight_initialized_ = false;
+    int outline_highlight_id_ = -1;
+    float outline_highlight_y_ = 0.0f;
+    float outline_highlight_target_y_ = 0.0f;
 
     // Interactive state
     bool tracking_mouse_leave_ = false;
