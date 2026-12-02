@@ -1851,6 +1851,29 @@ void MainWindow::RenderSidebar(
             }
         }
 
+        int active_index = -1;
+        for (size_t i = 0; i < doc_.outline.size(); ++i) {
+            if (doc_.outline[i].heading_id == active_id) {
+                active_index = static_cast<int>(i);
+                break;
+            }
+        }
+        if (active_index >= 0) {
+            outline_highlight_target_y_ = list_rect.top + 6.0f +
+                static_cast<float>(active_index) * kOutlineRowH - outline_scroll_y_ + 1.0f;
+            if (!outline_highlight_initialized_ || outline_highlight_id_ != active_id) {
+                if (!outline_highlight_initialized_) {
+                    outline_highlight_y_ = outline_highlight_target_y_;
+                    outline_highlight_initialized_ = true;
+                }
+                outline_highlight_id_ = active_id;
+            }
+            if (std::abs(outline_highlight_target_y_ - outline_highlight_y_) > 0.5f && !anim_timer_active_) {
+                anim_timer_active_ = true;
+                SetTimer(hwnd_, kTimerAnim, 15, nullptr);
+            }
+        }
+
         ComPtr<D2DTextRenderer> math_renderer;
         for (size_t i = 0; i < doc_.outline.size(); ++i) {
             const auto& entry = doc_.outline[i];
@@ -1861,10 +1884,15 @@ void MainWindow::RenderSidebar(
             bool is_active = (entry.heading_id == active_id);
             bool is_hover = (static_cast<int>(i) == hovered_outline_idx_);
             if (is_active) {
+                D2D1_RECT_F active_r = row_r;
+                if (outline_highlight_initialized_) {
+                    active_r.top = outline_highlight_y_;
+                    active_r.bottom = active_r.top + (row_r.bottom - row_r.top);
+                }
                 brush->SetColor(t.bg_active_item);
-                dc->FillRoundedRectangle(D2D1::RoundedRect(row_r, 6.0f, 6.0f), brush);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(active_r, 6.0f, 6.0f), brush);
                 brush->SetColor(t.accent);
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(row_r.left, row_r.top + 5.0f, row_r.left + 3.0f, row_r.bottom - 5.0f), 1.5f, 1.5f), brush);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(active_r.left, active_r.top + 5.0f, active_r.left + 3.0f, active_r.bottom - 5.0f), 1.5f, 1.5f), brush);
             } else if (is_hover) {
                 brush->SetColor(t.bg_hover);
                 dc->FillRoundedRectangle(D2D1::RoundedRect(row_r, 6.0f, 6.0f), brush);
@@ -3127,8 +3155,17 @@ void MainWindow::OnTimer(UINT_PTR id) {
         return;
     }
     if (id == kTimerAnim) {
+        bool outline_animating = false;
+        const float outline_diff = outline_highlight_target_y_ - outline_highlight_y_;
+        if (outline_highlight_initialized_ && std::abs(outline_diff) >= 0.5f) {
+            outline_highlight_y_ += outline_diff * 0.28f;
+            outline_animating = true;
+        } else if (outline_highlight_initialized_) {
+            outline_highlight_y_ = outline_highlight_target_y_;
+        }
         if (edit_mode_) {
-            if (!editor_.AnimateScroll()) {
+            const bool editor_animating = editor_.AnimateScroll();
+            if (!editor_animating && !outline_animating) {
                 KillTimer(hwnd_, kTimerAnim);
                 anim_timer_active_ = false;
             }
@@ -3139,10 +3176,13 @@ void MainWindow::OnTimer(UINT_PTR id) {
         float diff = target_scroll_y_ - scroll_y_;
         if (std::abs(diff) < 0.6f) {
             scroll_y_ = target_scroll_y_;
-            KillTimer(hwnd_, kTimerAnim);
-            anim_timer_active_ = false;
         } else {
             scroll_y_ += diff * 0.30f;
+        }
+        if (std::abs(target_scroll_y_ - scroll_y_) < 0.6f && !outline_animating) {
+            scroll_y_ = target_scroll_y_;
+            KillTimer(hwnd_, kTimerAnim);
+            anim_timer_active_ = false;
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
