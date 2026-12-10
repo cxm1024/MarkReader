@@ -1030,6 +1030,7 @@ void MainWindow::ReloadCurrentFile(bool show_toast) {
     source_utf8_ = utf8;
     used_legacy_encoding_ = used_legacy_encoding;
     doc_ = ParseMarkdownDocument(utf8, doc_.file_path);
+    last_active_outline_id_ = -1;
     clicked_outline_heading_id_ = -1;
     selection_.Clear();
     lightbox_image_idx_ = -1;
@@ -1065,6 +1066,7 @@ void MainWindow::LoadMarkdownString(const std::string& utf8, const std::wstring&
     scroll_y_ = 0.0f;
     target_scroll_y_ = 0.0f;
     outline_scroll_y_ = 0.0f;
+    last_active_outline_id_ = -1;
     clicked_outline_heading_id_ = -1;
     hovered_link_url_.clear();
 
@@ -1425,6 +1427,7 @@ bool MainWindow::SaveCurrentDocument(bool show_toast) {
     editor_.MarkSaved();
     watcher_.Watch(doc_.file_path);
     doc_ = ParseMarkdownDocument(source_utf8_, doc_.file_path);
+    last_active_outline_id_ = -1;
     clicked_outline_heading_id_ = -1;
     UpdateWindowTitle();
     if (show_toast) ShowToast(L"已保存");
@@ -1496,6 +1499,7 @@ void MainWindow::ToggleEditMode() {
 
     std::wstring virtual_title = doc_.file_path.empty() ? doc_.doc_title : L"";
     doc_ = ParseMarkdownDocument(source_utf8_, doc_.file_path);
+    last_active_outline_id_ = -1;
     if (!virtual_title.empty()) doc_.doc_title = virtual_title;
 
     edit_mode_ = false;
@@ -1841,13 +1845,26 @@ void MainWindow::RenderSidebar(
         for (const auto& entry : doc_.outline) min_level = std::min(min_level, entry.level);
         int active_id = clicked_outline_heading_id_ >= 0
             ? clicked_outline_heading_id_
-            : layout_.FindActiveHeadingId(target_scroll_y_);
+            : layout_.FindActiveHeadingId(scroll_y_);
         if (edit_mode_ && clicked_outline_heading_id_ < 0) {
             int top_ln = editor_.GetTopVisibleLine();
             active_id = doc_.outline.front().heading_id;
             for (const auto& entry : doc_.outline) {
                 if (entry.source_line <= top_ln + 1) active_id = entry.heading_id;
                 else break;
+            }
+        }
+
+        if (active_id != last_active_outline_id_) {
+            last_active_outline_id_ = active_id;
+            if (active_id >= 0 && static_cast<size_t>(active_id) < doc_.outline.size()) {
+                // Heading IDs are outline indices. Move only as far as needed to reveal this row.
+                const float top = 6.0f + active_id * kOutlineRowH;
+                const float visible_h = list_rect.bottom - list_rect.top;
+                const float next = std::max(std::min(outline_scroll_y_, top), top + kOutlineRowH - visible_h);
+                const float offset = std::clamp(next, 0.0f, MaxOutlineScrollY());
+                if (outline_scroll_y_ != offset) hovered_outline_idx_ = -1;
+                outline_scroll_y_ = offset;
             }
         }
 
@@ -3290,6 +3307,7 @@ void MainWindow::SetTheme(ThemeMode mode) {
 }
 
 void MainWindow::ToggleOutline() {
+    last_active_outline_id_ = -1;
     config_.outline_visible = !config_.outline_visible;
     SaveAppConfig(config_);
     RebuildLayout(true);

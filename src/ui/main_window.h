@@ -157,6 +157,7 @@ private:
     float scroll_y_ = 0.0f;
     float target_scroll_y_ = 0.0f;
     float outline_scroll_y_ = 0.0f;
+    int last_active_outline_id_ = -1;
     int clicked_outline_heading_id_ = -1;
     bool anim_timer_active_ = false;
 
