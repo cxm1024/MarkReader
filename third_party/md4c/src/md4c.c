@@ -4755,11 +4755,14 @@ md_analyze_link_contents(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines,
     CHAR emph_mark_types[16];
     SZ n_emph_mark_types = 0;
 
+    /* Resolve math spans first so punctuation inside them cannot open or
+     * close Markdown emphasis spans. */
+    if(ctx->parser.flags & MD_FLAG_LATEXMATHSPANS)
+        md_analyze_marks(ctx, lines, n_lines, mark_beg, mark_end, _T("$"), NULL);
+
     emph_mark_types[n_emph_mark_types++] = _T('&');
     emph_mark_types[n_emph_mark_types++] = _T('*');
     emph_mark_types[n_emph_mark_types++] = _T('_');
-    if(ctx->parser.flags & MD_FLAG_LATEXMATHSPANS)
-        emph_mark_types[n_emph_mark_types++] = _T('$');
     if(ctx->parser.flags & MD_FLAG_HIGHLIGHT)
         emph_mark_types[n_emph_mark_types++] = _T('=');
     if(ctx->parser.flags & MD_FLAG_INSERT)
@@ -4899,7 +4902,11 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
 
         /* If reached the mark, process it and move to next one. */
         if(off >= mark->beg) {
-            switch(mark->ch) {
+            /* Markdown punctuation is literal inside a LaTeX math span, except
+             * for the dollar mark that closes the span. */
+            if(text_type == MD_TEXT_LATEXMATH && mark->ch != '$') {
+                MD_TEXT(text_type, STR(mark->beg), mark->end - mark->beg);
+            } else switch(mark->ch) {
                 case '\\':      /* Backslash escape. */
                     if(ISNEWLINE(mark->beg+1))
                         enforce_hardbreak = 1;

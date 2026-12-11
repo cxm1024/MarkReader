@@ -163,6 +163,27 @@ int x = 1;
     assert(saw_literal_money);
 }
 
+static void TestMarkdownPunctuationInsideMath() {
+    const auto doc = ParseMarkdownDocument(
+        R"(> *With probability $\frac{1}{2} - \frac{1}{e}$ in analysis, can we always find $p^*$?*（A. Yes / B. No） **答案：B. No**！
+> **解析**：即使在 $E_1 \cap E_2$ 成立的概率下，也不能保证特定的 $p^*$。另一个点满足 $R < \|p^{**} - q\| \le cR$ 时，算法会直接返回 $p^{**}$。)" );
+    assert(doc.blocks.size() == 1 && doc.blocks[0].kind == Block::Kind::BlockQuote);
+    const auto& children = doc.blocks[0].children;
+    assert(children.size() == 1 && children[0].kind == Block::Kind::Paragraph);
+
+    std::vector<std::wstring> formulas;
+    bool saw_bold_answer = false;
+    for (const auto& run : children[0].inline_content.runs) {
+        if (run.kind == InlineRun::Kind::InlineMath) formulas.push_back(run.text);
+        if (run.text == L"答案：B. No" && run.bold) saw_bold_answer = true;
+    }
+    assert((formulas == std::vector<std::wstring>{
+        LR"(\frac{1}{2} - \frac{1}{e})", L"p^*", LR"(E_1 \cap E_2)", L"p^*",
+        LR"(R < \|p^{**} - q\| \le cR)", L"p^{**}"
+    }));
+    assert(saw_bold_answer);
+}
+
 static void TestConsecutiveCodeFences() {
     for (const std::string fence : {"```", "~~~", "````"}) {
         for (const std::string newline : {"\n", "\r\n"}) {
@@ -614,6 +635,7 @@ int main() {
     TestParagraphLineBreaks();
     TestStrictListIndentation();
     TestInlineAndDisplayMath();
+    TestMarkdownPunctuationInsideMath();
     TestConsecutiveCodeFences();
     TestImagesTablesAndAdmonitions();
     TestSyntaxHighlighter();
