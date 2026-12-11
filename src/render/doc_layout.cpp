@@ -537,8 +537,9 @@ float DocumentLayout::LayoutBlock(
                     ParagraphData mp;
                     InlineRun mr;
                     mr.text = marker;
+                    mr.bold = !b.list_ordered;
                     mp.runs.push_back(mr);
-                    LayoutParagraphItem(mp, x, cur_y, indent - 6.0f * ctx.scale, ctx.body_size, false, 0,
+                    LayoutParagraphItem(mp, x - 4.0f * ctx.scale, cur_y, indent - 6.0f * ctx.scale, ctx.body_size, false, 0,
                                         ctx.theme->text_secondary, ctx, TextAlign::Right);
                 }
 
@@ -785,13 +786,19 @@ bool DocumentLayout::BuildParagraphItem(
     }
 
     fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    const bool has_source_line_break = std::any_of(p.runs.begin(), p.runs.end(), [](const InlineRun& run) {
+        return run.kind == InlineRun::Kind::LineBreak;
+    });
     switch (align) {
         case TextAlign::Center: fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); break;
         case TextAlign::Right: fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING); break;
         default: fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING); break;
     }
     if (!is_heading) {
-        fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.30f, 1.12f);
+        // Explicit source breaks get a little more air than automatic wrapping.
+        // DirectWrite applies line spacing per layout, so leave wrap-only paragraphs compact.
+        fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL,
+                            has_source_line_break ? 1.36f : 1.30f, 1.12f);
     } else {
         fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.18f, 1.05f);
     }

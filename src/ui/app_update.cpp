@@ -14,7 +14,7 @@
 namespace mr {
 namespace {
 
-constexpr std::wstring_view kCurrentVersion = L"v1.2.3";
+constexpr std::wstring_view kCurrentVersion = L"v1.2.4";
 constexpr wchar_t kGitHub[] = L"github.com";
 constexpr wchar_t kAssetHost[] = L"release-assets.githubusercontent.com";
 constexpr wchar_t kLatest[] = L"/cxm1024/MarkReader/releases/latest";
@@ -152,7 +152,10 @@ std::unique_ptr<UpdateInstaller> FetchInstaller(const std::wstring& tag) {
 
 std::wstring NewerReleaseTag(std::wstring_view location, std::wstring_view current) {
     if (!location.starts_with(kTagUrl)) return {};
-    const auto tag = location.substr(kTagUrl.size());
+    auto tag = location.substr(kTagUrl.size());
+    while (!tag.empty() && (tag.back() == L'\0' || tag.back() == L'\r' || tag.back() == L'\n')) {
+        tag.remove_suffix(1);
+    }
     const auto available = ParseVersion(tag), installed = ParseVersion(current);
     return available && installed && *available > *installed ? std::wstring(tag) : std::wstring{};
 }

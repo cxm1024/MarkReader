@@ -619,6 +619,10 @@ static void TestUpdateVersion() {
     auto newer = [&](const wchar_t* tag) { return NewerReleaseTag(prefix + tag, L"v1.2.0"); };
     assert(newer(L"v1.10.0") == L"v1.10.0");
     assert(newer(L"v1.2.1") == L"v1.2.1");
+    std::wstring padded_location = prefix + L"v1.2.1";
+    padded_location.push_back(L'\0');
+    padded_location.append(L"\r\n");
+    assert(NewerReleaseTag(padded_location, L"v1.2.0") == L"v1.2.1");
     assert(newer(L"v2.0.0") == L"v2.0.0");
     assert(newer(L"v1.2.0").empty());
     assert(newer(L"v1.1.99").empty());
