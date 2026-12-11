@@ -1857,6 +1857,7 @@ void MainWindow::RenderSidebar(
 
         if (active_id != last_active_outline_id_) {
             last_active_outline_id_ = active_id;
+            outline_manually_scrolled_ = false;
             if (active_id >= 0 && static_cast<size_t>(active_id) < doc_.outline.size()) {
                 // Heading IDs are outline indices. Move only as far as needed to reveal this row.
                 const float top = 6.0f + active_id * kOutlineRowH;
@@ -2131,10 +2132,14 @@ bool MainWindow::ApplyResize() {
 
     const float old_dpi = dpi_;
     const float old_width = client_w_dip_;
+    const float old_height = client_h_dip_;
     resize_pending_ = false;
     dpi_ = new_dpi;
     client_w_dip_ = PxToDip(static_cast<int>(width_px));
     client_h_dip_ = PxToDip(static_cast<int>(height_px));
+    if (client_h_dip_ < old_height && !outline_manually_scrolled_) {
+        last_active_outline_id_ = -1;
+    }
 
     if (client_w_dip_ != old_width || dpi_ != old_dpi) {
         if (dpi_ != old_dpi || !TryShiftViewportLayout()) {
@@ -2799,8 +2804,12 @@ void MainWindow::OnMouseWheel(float x_dip, float y_dip, int delta, bool horizont
 
     if (sb.right > sb.left && RectContains(sb, x_dip, y_dip)) {
         float step = -static_cast<float>(delta) / 120.0f * (kOutlineRowH * 2.5f);
-        outline_scroll_y_ = std::clamp(outline_scroll_y_ + step, 0.0f, MaxOutlineScrollY());
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        const float next = std::clamp(outline_scroll_y_ + step, 0.0f, MaxOutlineScrollY());
+        if (next != outline_scroll_y_) {
+            outline_scroll_y_ = next;
+            outline_manually_scrolled_ = true;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         return;
     }
 
